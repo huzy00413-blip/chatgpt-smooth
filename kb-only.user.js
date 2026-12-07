@@ -2,13 +2,14 @@
 // @name         ChatGPT Keyboard Fix (for Pull Tab Fullscreen)
 // @name:zh-CN   ChatGPT 键盘遮挡修复（配合 Pull Tab 全屏）
 // @namespace    local.cgpt.kbonly
-// @version      1.0.0
+// @version      1.1.0
 // @description  Lifts the ChatGPT composer above the soft keyboard when fullscreen freezes viewport sizes
 // @description:zh-CN 全屏时软键盘遮挡输入框的修复，配合 Pull Tab 全屏使用
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
 // @run-at       document-idle
 // @grant        none
+// @noframes
 // ==/UserScript==
 
 (function () {
@@ -123,12 +124,28 @@
     if (!scroller || !document.contains(scroller)) scroller = findScroller();
 
     if (on && composer) {
+      // 关键：rect 量到的是「已被 transform 过」的位置。
+      // 必须把当前已抬的量加回去，才是未抬时的原始位置，
+      // 否则每次重算都会把已抬高度再减一次，来回震荡。
+      const applied = parseFloat(composer.style.getPropertyValue('--cgpt-kb')) || 0;
       const r = rect(composer);
       let lift = m.kb;
       if (r) {
+        const rawBottom = r.bottom + applied;          // 还原成未抬位置
         const target = m.layoutH - m.kb - CFG.gap;
-        const need = r.bottom - target;
-        if (need > 0 && need <= m.kb + 40) lift = Math.round(need);
+        const need = rawBottom - target;
+        if (need <= 0) {
+          lift = 0;                                     // 根本不挡，不抬
+        } else if (need <= m.kb + 40) {
+          lift = Math.round(need);                      // 只抬到刚好让开
+        }
+      }
+      if (lift <= 0) {
+        composer.style.setProperty('--cgpt-kb', '0px');
+        composer.classList.add('cgpt-kb-snap');
+        composer.classList.remove('cgpt-kb-lift');
+        if (scroller) scroller.style.removeProperty('padding-bottom');
+        return;
       }
       composer.style.setProperty('--cgpt-kb', lift + 'px');
       composer.classList.remove('cgpt-kb-snap');
@@ -162,7 +179,25 @@
       vv.addEventListener('scroll', schedule, { passive: true });
     }
     window.addEventListener('resize', schedule, { passive: true });
-    window.addEventListener('orientationchange', schedule, { passive: true });
+    // 旋转后视口尺寸整体变化，旧 baseH 会把「高度差」误判成键盘。
+    // 必须先清零再重测，否则横屏会误抬、竖屏顶出屏幕。
+    const onOrient = () => {
+      baseH = 0;
+      composer = null;
+      keyboardUp = false;
+      vkHeight = 0;
+      schedule();
+      [80, 200, 450, 800].forEach(t => setTimeout(schedule, t));
+    };
+    window.addEventListener('orientationchange', onOrient, { passive: true });
+    // 部分安卓不触发 orientationchange，用 resize 宽度突变兜底
+    let lastW = window.innerWidth;
+    window.addEventListener('resize', () => {
+      if (Math.abs(window.innerWidth - lastW) > 80) {
+        lastW = window.innerWidth;
+        onOrient();
+      }
+    }, { passive: true });
 
     document.addEventListener('focusin', e => {
       if (isInput(e.target)) {
@@ -184,7 +219,10 @@
     document.addEventListener('pointerdown', e => {
       if (keyboardUp && (!composer || !composer.contains(e.target))) {
         keyboardUp = false;
+        // 允许 240ms 后重算：若键盘实际还开着（尺寸仍收缩），
+        // measure() 会走 size 路径继续给出高度，不会误落
         setTimeout(schedule, 240);
+        setTimeout(schedule, 600);
       }
     }, { passive: true });
 

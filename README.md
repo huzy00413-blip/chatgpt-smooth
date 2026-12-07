@@ -42,6 +42,15 @@ __cgpt.collapse()                // 恢复折叠
 
 **原理**：浏览器全屏后软键盘不再收缩布局视口，页面底部被键盘覆盖。脚本用三路信号检测键盘高度（VirtualKeyboard API → 视口尺寸收缩 → 焦点+比例估算），给输入框容器加 `transform: translate3d` 上浮。
 
+**v1.1.0 修复**
+
+- 旋转屏幕时误把高度差当键盘（原来 `baseH` 只增不减）→ `orientationchange` 及宽度突变时重置基准
+- 抬升量越算越偏：`rect` 量到的是已 transform 后的位置 → 计算前把已抬量加回去还原原始位置
+- 输入框本来就不挡时仍抬满 → `need <= 0` 时不抬
+- 补 `@noframes`，避免 iframe 内重复执行
+
+**已知限制**：火狐安卓没有 VirtualKeyboard API，真实高度靠视口收缩检测；若检测不到，用 `CFG.kbFixed` 填实测值最稳。`transform` 可能影响输入框内弹出菜单的绝对定位。
+
 **安装**：
 
 ```

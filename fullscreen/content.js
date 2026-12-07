@@ -251,10 +251,13 @@ function main() {
     const contextButtonSave = document.getElementById('save-button');
     const contextButtonSwap = document.getElementById('swap-button');
 
-    fullscreenTab.addEventListener('click', () => {
+    fullscreenTab.addEventListener('click', (e) => {
       if (wasDragging || ignoreNextFullscreenClick) {
-        e.preventDefault(); // Prevent the default click action (e.g., if there's an href)
-        e.stopImmediatePropagation(); // Stop any other click handlers on this element
+        // 箭头函数原来没接 e 参数，这里是上游 bug：拖动后点全屏图标会抛 ReferenceError
+        if (e) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
 
         // Reset the flag immediately after consuming the unwanted click
         ignoreNextFullscreenClick = false;
