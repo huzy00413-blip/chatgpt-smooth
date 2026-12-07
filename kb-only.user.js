@@ -2,7 +2,7 @@
 // @name         ChatGPT Keyboard Fix (for Pull Tab Fullscreen)
 // @name:zh-CN   ChatGPT 键盘遮挡修复（配合 Pull Tab 全屏）
 // @namespace    local.cgpt.kbonly
-// @version      1.2.3
+// @version      1.2.4
 // @description  Lifts the ChatGPT composer above the soft keyboard; includes a floating button to toggle fullscreen (Edge/Android, no extension needed)
 // @description:zh-CN 软键盘遮挡输入框的修复；自带悬浮全屏按钮（Edge/安卓不用装扩展），火狐仍可用 Pull Tab
 // @match        https://chatgpt.com/*
@@ -32,6 +32,10 @@
       will-change: transform;
     }
     .cgpt-kb-lift.cgpt-kb-snap { transition: none !important; }
+    .cgpt-kb-animate { transition: transform 120ms ease-out !important; }
+    @media (prefers-reduced-motion: reduce) {
+      .cgpt-kb-animate { transition: none !important; }
+    }
   `;
   (document.head || document.documentElement).appendChild(st);
   const rect = el => {
@@ -59,6 +63,10 @@
     const canScroll = el => !!el && el.clientHeight > 0
       && el.scrollHeight > el.clientHeight + 2
       && /^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowY);
+    const logs = [...document.querySelectorAll('[role="log"]')].filter(canScroll);
+    const chatLog = logs.filter(el => !composer || !composer.contains(el))
+      .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+    if (chatLog) return chatLog;
     const messages = document.querySelectorAll('[data-message-author-role], main article');
     for (let el = messages[messages.length - 1]?.parentElement; el; el = el.parentElement) {
       if (canScroll(el)) return el;
@@ -77,6 +85,9 @@
           if (value > score) { best = el; score = value; }
         }
         if (best) return best;
+        // 有些布局把固定输入栏也放进同一个滚动容器。
+        if (canScroll(scope) && scope.clientHeight >= 120
+            && rect(scope)?.top < inputRect.top) return scope;
         if (scope === document.body) break;
       }
     }
@@ -104,9 +115,29 @@
     if (!scroller || performance.now() > bottomUntil) return;
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
   }
-  const cancelBottom = () => { bottomUntil = 0; };
+  let previousKeyboardSource = 'none', readingHistory = false;
+  let savedScroll = null, pendingScroll = null;
+  function scrollSnapshot(el) {
+    return el ? { el, top: el.scrollTop, wasAtBottom: el.scrollHeight - el.clientHeight - el.scrollTop < 8 } : null;
+  }
+  function cancelBottom(event) {
+    if (scroller && !scroller.contains(event.target)) return;
+    if (composer && composer.contains(event.target)) return;
+    bottomUntil = 0;
+    if (previousKeyboardSource !== 'none') readingHistory = true;
+  }
+  function liftInProgress(el) {
+    try {
+      const value = getComputedStyle(el).transform;
+      return value === 'none' ? 0 : -new DOMMatrixReadOnly(value).m42;
+    } catch { return parseFloat(el.style.getPropertyValue('--cgpt-kb')) || 0; }
+  }
+  function startBottomPin() {
+    bottomUntil = performance.now() + 1250;
+    [40, 120, 300, 600, 1000].forEach(t => setTimeout(schedule, t));
+  }
   /* ---- VirtualKeyboard API：唯一能拿真实键盘高度的方式 ---- */
-  let vkHeight = 0, vkSupported = false, vkHasReported = false;
+  let vkHeight = 0, vkSupported = false, vkHasReported = false, sizeConfirmed = false;
   try {
     if ('virtualKeyboard' in navigator) {
       navigator.virtualKeyboard.overlaysContent = true;
@@ -146,8 +177,8 @@
     const keyboardRect = vkSupported ? navigator.virtualKeyboard.boundingRect : null;
     vkHeight = keyboardRect?.height || 0;
     if (vkSupported && vkHeight > 0) { kb = vkHeight; src = 'vk'; }
-    else if (keyboardUp && bySize > CFG.minKB) { kb = bySize; src = 'size'; }
-    else if (keyboardUp && !vkHasReported) { kb = byRatio; src = 'ratio'; }
+    else if (keyboardUp && bySize > CFG.minKB) { sizeConfirmed = true; kb = bySize; src = 'size'; }
+    else if (keyboardUp && !vkHasReported && !sizeConfirmed) { kb = byRatio; src = 'ratio'; }
 
     const target = src === 'vk' && keyboardRect.top > 0 ? keyboardRect.top
       : src === 'size' && vvH > 0
@@ -160,16 +191,34 @@
     raf = null;
     const m = measure();
     const on = m.kb >= CFG.minKB;
+    const fullscreen = !!document.fullscreenElement;
+    const justOpened = on && previousKeyboardSource === 'none';
+    const justClosed = !on && previousKeyboardSource !== 'none';
+    const gotGeometry = on && m.src !== 'ratio' && previousKeyboardSource === 'ratio';
+    previousKeyboardSource = on ? m.src : 'none';
     if (!composer || !document.contains(composer)) composer = findComposer();
+    // 键盘真正打开时独立定位，不依赖用户是否刚进入全屏、或列表是否已在底部。
+    if (fullscreen && (justOpened || (gotGeometry && !readingHistory))) {
+      if (justOpened) readingHistory = false;
+      const next = findScroller();
+      if (next && next !== scroller) { pad(scroller, 0); scroller = next; }
+      if (justOpened) {
+        savedScroll = pendingScroll?.el === scroller ? pendingScroll : scrollSnapshot(scroller);
+        pendingScroll = null;
+      }
+      startBottomPin();
+    }
     if (!scroller || !document.contains(scroller)) scroller = findScroller();
+    if (composer) {
+      composer.classList.toggle('cgpt-kb-animate', fullscreen);
+      composer.classList.toggle('cgpt-kb-snap', !fullscreen);
+    }
     if (on && composer) {
-      // 建立底部留白后再滚动，否则 padding 改变 scrollHeight，原来的底部就失效。
-      pad(scroller, m.kb);
-      settleBottom();
       // 关键：rect 量到的是「已被 transform 过」的位置。
       // 必须把当前已抬的量加回去，才是未抬时的原始位置，
       // 否则每次重算都会把已抬高度再减一次，来回震荡。
-      const applied = parseFloat(composer.style.getPropertyValue('--cgpt-kb')) || 0;
+      const applied = fullscreen ? liftInProgress(composer)
+        : parseFloat(composer.style.getPropertyValue('--cgpt-kb')) || 0;
       const r = rect(composer);
       let lift = m.kb;
       if (r) {
@@ -186,27 +235,45 @@
           lift = Math.round(need);                      // 只抬到刚好让开
         }
       }
+      // 留白量按输入框的上缘算，避免列表确实到底、最后一条却埋在输入框后面。
+      const pane = rect(scroller);
+      const cover = fullscreen && r && pane
+        ? Math.max(0, Math.ceil(Math.min(pane.bottom, m.target) - (r.top + applied - lift) + CFG.gap))
+          + Math.max(0, Math.ceil(pane.bottom - m.target))
+        : (lift > 0 ? m.kb : 0);
+      pad(scroller, cover);
+      settleBottom();
       if (lift <= 0) {
         composer.style.setProperty('--cgpt-kb', '0px');
-        composer.classList.add('cgpt-kb-snap');
         composer.classList.remove('cgpt-kb-lift');
-        pad(scroller, 0);
-        settleBottom();
         setFsBtnVisible(true);
         return;
       }
       composer.style.setProperty('--cgpt-kb', lift + 'px');
-      composer.classList.add('cgpt-kb-snap');
       composer.classList.add('cgpt-kb-lift');
       setFsBtnVisible(false);   // 抬起来时会撞上按钮，先藏起来
     } else {
       if (composer) {
-        composer.classList.add('cgpt-kb-snap');
         composer.style.setProperty('--cgpt-kb', '0px');
         composer.classList.remove('cgpt-kb-lift');
       }
-      pad(scroller, 0);
-      settleBottom();
+      const idleComposer = rect(composer), idlePane = rect(scroller);
+      const idleOverlap = fullscreen && idleComposer && idlePane
+        ? Math.max(0, Math.round(idlePane.bottom - idleComposer.top - liftInProgress(composer))) : 0;
+      if (fullscreen && justClosed) {
+        const restore = !readingHistory && savedScroll?.el === scroller ? savedScroll : null;
+        const current = scroller?.scrollTop || 0;
+        pad(scroller, idleOverlap);
+        if (scroller) {
+          const top = restore ? (restore.wasAtBottom ? scroller.scrollHeight : restore.top) : current;
+          scroller.scrollTo({ top, behavior: 'instant' });
+        }
+        savedScroll = pendingScroll = null;
+        bottomUntil = 0;
+      } else {
+        pad(scroller, idleOverlap);
+        settleBottom();
+      }
       setFsBtnVisible(true);
     }
   }
@@ -226,6 +293,7 @@
     // 必须先清零再重测，否则横屏会误抬、竖屏顶出屏幕。
     const onOrient = () => {
       baseH = 0;
+      sizeConfirmed = false;
       composer = null;
       keyboardUp = false;
       vkHeight = 0;
@@ -246,7 +314,11 @@
         keyboardUp = true;
         composer = findComposer();
         if (!scroller) scroller = findScroller();
-        if (atBottom(scroller)) bottomUntil = performance.now() + 1100;
+        if (document.fullscreenElement && previousKeyboardSource === 'none') {
+          pendingScroll = scrollSnapshot(scroller);
+        } else if (!document.fullscreenElement && atBottom(scroller)) {
+          bottomUntil = performance.now() + 1100;
+        }
         schedule();
         [30, 100, 200, 350, 550, 800, 1100, 1500].forEach(d => setTimeout(schedule, d));
       }
@@ -271,14 +343,18 @@
     window.addEventListener('touchmove', cancelBottom, { passive:true, capture:true });
     document.addEventListener('fullscreenchange', () => {
       pad(scroller, 0);
+      composer?.classList.remove('cgpt-kb-animate');
+      savedScroll = pendingScroll = null;
       composer = null;
       scroller = null;
+      sizeConfirmed = false;
       keyboardUp = isInput(document.activeElement);
       if (!keyboardUp) baseH = 0;
       // 仅进入全屏时定位到底部；退出不把用户正在阅读的历史强拉回去。
-      bottomUntil = document.fullscreenElement ? performance.now() + 1200 : 0;
+      readingHistory = false;
+      if (document.fullscreenElement) startBottomPin();
+      else bottomUntil = 0;
       schedule();
-      [40, 120, 300, 600, 1000].forEach(t => setTimeout(schedule, t));
     }, { passive: true });
     setInterval(() => {
       if (!composer || !document.contains(composer)) {
