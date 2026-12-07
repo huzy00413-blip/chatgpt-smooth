@@ -2,7 +2,7 @@
 // @name         ChatGPT Keyboard Fix (for Pull Tab Fullscreen)
 // @name:zh-CN   ChatGPT 键盘遮挡修复（配合 Pull Tab 全屏）
 // @namespace    local.cgpt.kbonly
-// @version      1.2.0
+// @version      1.2.2
 // @description  Lifts the ChatGPT composer above the soft keyboard; includes a floating button to toggle fullscreen (Edge/Android, no extension needed)
 // @description:zh-CN 软键盘遮挡输入框的修复；自带悬浮全屏按钮（Edge/安卓不用装扩展），火狐仍可用 Pull Tab
 // @match        https://chatgpt.com/*
@@ -135,7 +135,11 @@
       let lift = m.kb;
       if (r) {
         const rawBottom = r.bottom + applied;          // 还原成未抬位置
-        const target = m.layoutH - m.kb - CFG.gap;
+        // 键盘顶必须从满高 baseH 量，不能用当前 layoutH：非全屏时浏览器收到
+        // 键盘会自己把布局收小，输入框本已贴在键盘顶上；再用 layoutH - kb 算，
+        // 等于把键盘高度算了两次，输入框会被多抬一个键盘高、悬在半空。
+        // 全屏时 layoutH 就是 baseH，两种情况用 baseH 都对。
+        const target = baseH - m.kb - CFG.gap;
         const need = rawBottom - target;
         if (need <= 0) {
           lift = 0;                                     // 根本不挡，不抬
@@ -148,12 +152,14 @@
         composer.classList.add('cgpt-kb-snap');
         composer.classList.remove('cgpt-kb-lift');
         if (scroller) scroller.style.removeProperty('padding-bottom');
+        setFsBtnVisible(true);
         return;
       }
       composer.style.setProperty('--cgpt-kb', lift + 'px');
       composer.classList.remove('cgpt-kb-snap');
       composer.classList.add('cgpt-kb-lift');
       if (scroller) scroller.style.setProperty('padding-bottom', m.kb + 'px', 'important');
+      setFsBtnVisible(false);   // 抬起来时会撞上按钮，先藏起来
     } else {
       if (composer) {
         composer.classList.add('cgpt-kb-snap');
@@ -161,6 +167,7 @@
         requestAnimationFrame(() => composer && composer.classList.remove('cgpt-kb-lift'));
       }
       if (scroller) scroller.style.removeProperty('padding-bottom');
+      setFsBtnVisible(true);
     }
   }
 
@@ -256,6 +263,12 @@
   // 按钮只是个开关，和抬升逻辑互不干扰：抬升只认 fullscreenchange 事件，
   // 不管全屏是谁触发的。CFG.fsButton 改成 false 可关掉它。
   let fsBtn = null;
+  // 输入框抬起时按钮必须藏起来：按钮定在 top:42%，键盘占比约 44%，
+  // 抬起的输入框（尤其是右端的发送按钮）正好撞到按钮上，⛶ 会盖住发送键。
+  // 不打字时按钮照常显示，进/出全屏不受影响。
+  function setFsBtnVisible(v) {
+    if (fsBtn) fsBtn.style.display = v ? '' : 'none';
+  }
   function addFsButton() {
     if (!CFG.fsButton || fsBtn || !document.body) return;
     const btn = document.createElement('button');
