@@ -1,26 +1,20 @@
 # ChatGPT Smooth Lite
 
-ChatGPT 网页版流畅度增强用户脚本（纯净版）。
+ChatGPT 网页版体验增强工具集。三个独立部件，按需选用。
 
-## 功能
+## 一、流畅度脚本（用户脚本）
 
-- **长对话虚拟化** — 基于 `content-visibility`，离屏消息跳过渲染，长会话不再卡顿
-- **流式期间硬暂停** — 检测到正在生成时冻结所有 DOM 操作，避免与 React 重渲染冲突
-- **锚点补偿** — 折叠/展开前后保持滚动位置不跳
-- **代码块折叠与复制** — 超长代码块自动折叠，一键复制
-- **页内搜索** — 搜索当前对话，点击结果跳转
-- **导出 Markdown / 纯文本** — 可拖动、可收起的悬浮按钮
-- **生成保活** — 生成期间屏幕常亮 + 静音音频防后台节流，减少切后台断流
+`cgpt-smooth-lite.user.js`
 
-## 安装
+长对话虚拟化、流式期间硬暂停、锚点补偿、代码块折叠复制、页内搜索、Markdown/纯文本导出、生成保活。
 
-1. 浏览器安装 [Tampermonkey](https://www.tampermonkey.net/)（篡改猴）
-2. 新建脚本，粘贴 `cgpt-smooth-lite.user.js` 全部内容
-3. 保存后刷新 chatgpt.com
+**安装**：浏览器装 Tampermonkey（篡改猴），打开下面的链接，自动弹出安装页：
 
-## 运行时调参
+```
+https://raw.githubusercontent.com/huzy00413-blip/chatgpt-smooth/main/cgpt-smooth-lite.user.js
+```
 
-浏览器控制台：
+**运行时调参**（浏览器控制台）：
 
 ```js
 __cgpt.show()                    // 查看当前配置
@@ -30,7 +24,7 @@ __cgpt.expandAll()               // 临时全部展开
 __cgpt.collapse()                // 恢复折叠
 ```
 
-## 关键参数
+**关键参数**
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
@@ -40,6 +34,48 @@ __cgpt.collapse()                // 恢复折叠
 | hardPause | true | 流式期间冻结 DOM 操作 |
 | codeFoldHeight | 420 | 代码块折叠阈值 (px) |
 
+## 二、键盘修复脚本（用户脚本）
+
+`kb-only.user.js`
+
+修复全屏模式下软键盘遮挡 ChatGPT 输入框的问题。配合 Pull Tab Fullscreen 使用效果最佳。
+
+**原理**：浏览器全屏后软键盘不再收缩布局视口，页面底部被键盘覆盖。脚本用三路信号检测键盘高度（VirtualKeyboard API → 视口尺寸收缩 → 焦点+比例估算），给输入框容器加 `transform: translate3d` 上浮。
+
+**安装**：
+
+```
+https://raw.githubusercontent.com/huzy00413-blip/chatgpt-smooth/main/kb-only.user.js
+```
+
+页面无任何多余 UI，装上即生效。
+
+## 三、全屏扩展（Pull Tab Fullscreen 改造版）
+
+`fullscreen/`
+
+基于 [Justnotthisway/firefox-pulltab-fullscreen](https://github.com/Justnotthisway/firefox-pulltab-fullscreen) v1.1，在 `content.js` 末尾追加了键盘修复模块，原逻辑一行未动。
+
+**原版安装**（推荐日常使用，持久生效）：
+
+```
+https://addons.mozilla.org/zh-CN/android/addon/pulltab-fullscreen/
+```
+
+**改造版安装**（需临时载入，重启失效）：
+
+1. 下载 `fullscreen/pulltab-kbfix.zip` 解压
+2. 地址栏输入 `about:debugging`
+3. 「临时扩展」→「载入临时扩展」→ 选 `manifest.json`
+
+长期使用建议提交 [addons.mozilla.org](https://addons.mozilla.org/developers/) 自签名。
+
+## 组合建议
+
+- **只要流畅度** → 装 `cgpt-smooth-lite.user.js`
+- **要全屏 + 键盘不挡** → 装 AMO 原版 Pull Tab + `kb-only.user.js`
+- 两个用户脚本可以同时装，互不冲突
+
 ## 许可
 
-MIT
+MIT（`fullscreen/` 目录遵循上游许可）
