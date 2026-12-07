@@ -2,7 +2,7 @@
 // @name         ChatGPT Keyboard Fix (for Pull Tab Fullscreen)
 // @name:zh-CN   ChatGPT 键盘遮挡修复（配合 Pull Tab 全屏）
 // @namespace    local.cgpt.kbonly
-// @version      1.1.0
+// @version      1.1.1
 // @description  Lifts the ChatGPT composer above the soft keyboard when fullscreen freezes viewport sizes
 // @description:zh-CN 全屏时软键盘遮挡输入框的修复，配合 Pull Tab 全屏使用
 // @match        https://chatgpt.com/*
@@ -98,7 +98,9 @@
     if (full > baseH) baseH = full;
     if (!baseH) baseH = full;
 
-    // 三路检测：vk(真实) > size(尺寸收缩) > ratio(焦点+估算)
+    // 三路检测：vk(真实) > size(尺寸收缩，需焦点) > ratio(焦点+估算)
+    // size 路径必须 keyboardUp：非全屏下地址栏显隐只改高度，无键盘时也会
+    // 让 bySize > 60，不加这道门会误抬。
     const bySize = Math.max(0,
       vvH > 0 ? baseH - vvH - vvTop : 0,
       baseH - docH,
@@ -109,7 +111,7 @@
 
     let kb = 0, src = 'none';
     if (vkSupported && vkHeight > 0) { kb = vkHeight; src = 'vk'; }
-    else if (bySize > CFG.minKB) { kb = bySize; src = 'size'; }
+    else if (keyboardUp && bySize > CFG.minKB) { kb = bySize; src = 'size'; }
     else if (keyboardUp) { kb = byRatio; src = 'ratio'; }
 
     return { kb, src, bySize, byRatio, layoutH, vvH };
