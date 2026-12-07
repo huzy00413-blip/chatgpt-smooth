@@ -79,20 +79,15 @@ https://addons.mozilla.org/zh-CN/android/addon/pulltab-fullscreen/
 
 长期使用建议提交 [addons.mozilla.org](https://addons.mozilla.org/developers/) 自签名。
 
-**Edge / 安卓替代方案（用户脚本）**：
+**Edge / 安卓（全屏按钮已内置）**：
 
-PullTab 是火狐扩展，装不到 Edge 上。`chatgpt-fs-btn.user.js` 是等价的全屏按钮（点一下进全屏、再点退出），Edge 安卓装 Tampermonkey 就能用，配 `kb-only.user.js` 同一套键盘抬升。
-
-**安装**：
-```
-https://raw.githubusercontent.com/huzy00413-blip/chatgpt-smooth/main/chatgpt-fs-btn.user.js
-```
+PullTab 是火狐扩展，装不到 Edge 上。`kb-only.user.js` v1.2.0 起自带悬浮全屏按钮（点一下进全屏、再点退出），Edge 安卓装 Tampermonkey、只装它一个就行。火狐用户仍可用 PullTab，按钮可在 `CFG.fsButton` 里关掉（改成 `false`）。
 
 ## 组合建议
 
 - **只要流畅度** → 装 `cgpt-smooth-lite.user.js`
 - **要全屏 + 键盘不挡** → 装 AMO 原版 Pull Tab + `kb-only.user.js`
-- **要全屏 + 键盘不挡（Edge）** → 装 `chatgpt-fs-btn.user.js` + `kb-only.user.js`
+- **要全屏 + 键盘不挡（Edge）** → 只装 `kb-only.user.js`（v1.2.0+，按钮已内置）
 - 两个用户脚本可以同时装，互不冲突
 
 ## 许可
