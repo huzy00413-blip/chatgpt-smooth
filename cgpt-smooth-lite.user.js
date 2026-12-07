@@ -2,9 +2,9 @@
 // @name         ChatGPT Smooth Lite
 // @name:zh-CN   ChatGPT 流畅度增强（纯净版）
 // @namespace    local.cgpt.smooth.lite
-// @version      2.9.7-lite
-// @description  Long-chat virtualization via content-visibility, hard-pause during streaming, anchor compensation, optional fetch-level trimming, code fold/copy, in-page search.
-// @description:zh-CN 基于 content-visibility 的长对话虚拟化、流式期间硬暂停、锚点补偿、可选接口层裁剪、代码块折叠复制、页内搜索。
+// @version      2.9.8-lite
+// @description  Long-chat virtualization via content-visibility, hard-pause during streaming, anchor compensation, code fold/copy, in-page search, markdown export.
+// @description:zh-CN 基于 content-visibility 的长对话虚拟化、流式期间硬暂停、锚点补偿、代码块折叠复制、页内搜索、Markdown 导出。
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
 // @run-at       document-start
@@ -26,7 +26,10 @@
     splitLong: true,        // 超长单条消息内部切分
     smoothMotion: true,     // 过渡动画（关掉更省性能，但会生硬）
 
-    mode: 'cv',             // 'cv' = content-visibility | 'hide' = display:none | 'detach' = 摘除DOM
+    // 'cv' = content-visibility（推荐，不破坏 React 结构）
+    // 'hide' = display:none（更快，但会影响 offset 计算）
+    // 'detach' 未实现，传进来会按 'cv' 处理并在控制台警告
+    mode: 'cv',
     intrinsicSize: '1px 900px',   // 默认占位（角色未知时）
     intrinsicUser: '140px',       // 用户消息通常短
     intrinsicAssistant: '800px',  // 助手回复通常长
@@ -36,21 +39,15 @@
     stopPollMs: 400,        // stop-button 轮询间隔
     settleMs: 500,          // 流式结束后等待多久才恢复操作
 
-    // 接口层裁剪（可选，默认关闭）
-    fetchTrim: false,       // true = 拦截会话接口裁剪 JSON
-    fetchTrimLimit: 20,     // 接口层保留轮数
+    // 接口层裁剪：未实现，保留占位。
+    // 真要做得拦 window.fetch 改写 /backend-api/conversation 的响应，
+    // 风险是被检测且容易和官方分页冲突，暂不做。
 
     // UI
     wideLayout: true,
     hideUpsell: true,
     codeFoldHeight: 420,
     showFab: true,
-
-    // API 单价表（$/百万 token），用于把 token 折算成美元
-    // 数据来源：LiteLLM model_prices，Azure/OpenAI 标准档
-    // 改这里就能改折算口径
-
-    // 额度条
 
     debug: false
   };
@@ -62,7 +59,22 @@
    * ================================================================== */
   window.__cgpt = {
     cfg: CFG,
-    set(patch) { Object.assign(CFG, patch); applyCSS(); V.heightCache.clear(); scheduleApply({ force: true }); return CFG; },
+    set(patch) {
+      const prevMode = CFG.mode;
+      Object.assign(CFG, patch);
+      applyCSS();
+      V.heightCache.clear();
+      // 模式变了：先清掉所有旧标记，再全量重算，
+      // 否则旧的 cgpt-cv 不会变成 cgpt-hide
+      if (patch && patch.mode && patch.mode !== prevMode) {
+        for (const t of V.turns) {
+          t.classList.remove('cgpt-cv', 'cgpt-hide');
+        }
+        V.lastMetrics = null;
+      }
+      scheduleApply({ force: true });
+      return CFG;
+    },
     show() { return { ...CFG }; },
     stats() { return { total: V.turns.length, hidden: V.turns.filter(t => isHidden(t)).length }; },
     expandAll() { V.expanded = true; scheduleApply({ force: true }); },
@@ -551,12 +563,29 @@
   // 覆盖多种页面结构：
   // 普通对话页 -> article[data-message-author-role]
   // GPT 项目页 -> [class*="user-message"] / [class*="assistant-message"]
+  // 只认最外层消息节点。内层的 user-message / assistant-message div
+  // 是 article 的子元素，收进来会导致同一条消息被算两次（60 -> 120）。
   const TURN_SEL = [
     'article[data-message-author-role]',
-    '[data-message-author-role]',
-    'div[class*="user-message"]',
-    'div[class*="assistant-message"]'
+    '[data-message-author-role]'
   ].join(',');
+
+  // 兜底用于老/异常结构：仅在没有 article 时启用，且必须排除嵌套在
+  // 其它候选内部的节点
+  const TURN_SEL_FALLBACK = 'div[class*="user-message"],div[class*="assistant-message"]';
+
+  function dedupeOutermost(nodes) {
+    const arr = [...nodes];
+    const set = new Set(arr);
+    return arr.filter(el => {
+      let p = el.parentElement;
+      while (p) {
+        if (set.has(p)) return false;   // 有祖先已经在列表里，丢弃
+        p = p.parentElement;
+      }
+      return true;
+    });
+  }
 
   function findScroller() {
     // 已知容器类名，最可靠
@@ -629,8 +658,13 @@
       });
       if (kids.length >= 2) return kids;
     }
-    // 兜底：按选择器
-    return [...V.scroller.querySelectorAll(TURN_SEL)];
+    // 兜底：按选择器，先取最外层，再排除嵌套
+    let found = [...V.scroller.querySelectorAll(TURN_SEL)];
+    if (!found.length) {
+      found = [...V.scroller.querySelectorAll(TURN_SEL_FALLBACK)];
+      found = dedupeOutermost(found);
+    }
+    return found;
   }
 
   // 按「角色切换」计轮，和 ChatGPT 实际渲染一致（一条气泡可能由多个 node 组成）
@@ -654,6 +688,18 @@
   // 分帧处理：单帧最多处理 BATCH 个节点，剩下的排到下一帧
   const BATCH = 40;
   let frameQueue = null;   // { turns, keepFrom, idx, key, totalTurns }
+
+  // 统一的模式 -> 类名映射。detach 未实现，降级为 cv 并提示一次
+  let _warnedDetach = false;
+  function modeClass() {
+    const m = CFG.mode;
+    if (m === 'hide') return 'cgpt-hide';
+    if (m === 'detach' && !_warnedDetach) {
+      _warnedDetach = true;
+      WARN('mode "detach" 未实现，已按 "cv" 处理');
+    }
+    return 'cgpt-cv';
+  }
 
   function apply(opts = {}) {
     V.scheduled = false;
@@ -773,7 +819,7 @@
       const shouldHide = i < q.keepFrom;
       const already = isHidden(t);
       if (shouldHide && !already) {
-        t.classList.add(CFG.mode === 'hide' ? 'cgpt-hide' : 'cgpt-cv');
+        t.classList.add(modeClass());
       } else if (!shouldHide && already) {
         t.classList.remove('cgpt-cv', 'cgpt-hide');
       }
@@ -954,7 +1000,11 @@
   function enhanceCode() {
     if (Stream.isStreaming && CFG.hardPause) return;
     document.querySelectorAll('pre').forEach(pre => {
-      if (pre.dataset.cgptDone) return;
+      // React 重渲染可能把我们的 bar 连带删掉，但 dataset 标记还在。
+      // 所以不能只看 dataset，要确认 bar 真的还在树上。
+      const wrap0 = pre.parentElement;
+      const barAlive = wrap0 && wrap0.querySelector(':scope > .cgpt-codebar');
+      if (pre.dataset.cgptDone && barAlive) return;
       pre.dataset.cgptDone = '1';
 
       const h = pre.getBoundingClientRect().height;
@@ -1166,6 +1216,7 @@
     el.innerHTML = `
       <button class="cgpt-f-handle" title="收起">▾</button>
       <div class="cgpt-f-body">
+        <button data-act="search" title="搜索本对话">⌕</button>
         <button data-act="md" title="导出 Markdown">⤓</button>
         <button data-act="txt" title="导出纯文本">≡</button>
       </div>`;
@@ -1259,7 +1310,14 @@
     el.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]');
       if (!b || moved) return;
-      doExport(b.dataset.act);
+      const act = b.dataset.act;
+      if (act === 'search') {
+        const panel = document.getElementById('cgpt-search');
+        if (panel && panel._toggle) panel._toggle();
+        else toast('搜索面板未就绪');
+        return;
+      }
+      doExport(act);
     });
 
     LOG('float built');
@@ -1327,6 +1385,8 @@
       buildSearch();
       buildStatus();
       enhanceCode();
+      // 建完立刻同步一次状态，避免"流式中途加载"时状态条不显示
+      updateStatus();
       // 兜底扫描：只在页面可见且非流式时跑，间隔拉长到 4s
       // 主动路径是 MutationObserver，这里只是防御性兜底
       setInterval(() => {
