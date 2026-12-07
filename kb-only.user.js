@@ -2,7 +2,7 @@
 // @name         ChatGPT Keyboard Fix (for Pull Tab Fullscreen)
 // @name:zh-CN   ChatGPT 键盘遮挡修复（配合 Pull Tab 全屏）
 // @namespace    local.cgpt.kbonly
-// @version      1.3.0-beta.1
+// @version      1.3.0-beta.2
 // @description  Optional fullscreen control and measured keyboard adaptation for ChatGPT.
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -289,4 +289,153 @@
   vk?.addEventListener('geometrychange', onGeometry);
   window.addEventListener('resize', onGeometry, { passive: true });
   if (document.fullscreenElement) { initialTail = true; schedule(); }
+  // Local opt-in diagnostic. No chat text, route, IDs, storage or network access.
+  let diag = null, press = null, suppressClick = false;
+  button.style.touchAction = 'manipulation';
+  button.style.userSelect = 'none';
+  button.title = '点击切换全屏；长按打开布局诊断';
+  button.addEventListener('pointerdown', event => {
+    suppressClick = false;
+    press = { at: performance.now(), x: event.clientX, y: event.clientY, id: event.pointerId };
+  });
+  button.addEventListener('pointermove', event => {
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12) press = null;
+  });
+  button.addEventListener('pointercancel', () => { press = null; });
+  button.addEventListener('contextmenu', event => event.preventDefault());
+  button.addEventListener('pointerup', event => {
+    if (press?.id === event.pointerId && performance.now() - press.at >= 550) {
+      suppressClick = true;
+      toggleDiagnostic();
+    }
+    press = null;
+  });
+  button.addEventListener('click', event => {
+    if (!suppressClick && !event.shiftKey) return;
+    event.stopImmediatePropagation();
+    if (!suppressClick) toggleDiagnostic();
+    suppressClick = false;
+  }, {capture: true});
+
+  function toggleDiagnostic() {
+    if (diag) { diag.close(); return; }
+    const panel = document.createElement('div');
+    panel.id = 'cgpt-kb-diag';
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-label', '本地布局诊断');
+    panel.style.cssText = 'position:fixed;z-index:2147483100;left:8px;top:max(54px,env(safe-area-inset-top));width:min(310px,calc(100vw - 16px));box-sizing:border-box;background:#171717;color:#fff;border:1px solid #777;border-radius:8px;padding:6px;font:13px system-ui,sans-serif;text-align:left';
+    const title = document.createElement('div');
+    const details = document.createElement('pre');
+    details.hidden = true;
+    details.style.cssText = 'max-height:120px;overflow:auto;white-space:pre-wrap;user-select:text;font:11px monospace;margin:4px 0';
+    const makeButton = text => {
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.textContent = text;
+      control.style.cssText = 'padding:5px;margin:3px 3px 0 0;background:#333;color:white;border:1px solid #777;border-radius:4px';
+      return control;
+    };
+    const show = makeButton('展开');
+    const copy = makeButton('复制诊断');
+    const close = makeButton('关闭');
+    panel.append(title, show, copy, close, details);
+    document.body.append(panel);
+    const records = [];
+    const pending = new Set();
+    const remove = [];
+    let scanFrame = 0, prior = '';
+    let watched = null;
+    const started = performance.now();
+    const round = value => Number.isFinite(value) ? Math.round(value) : null;
+    const boxY = el => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return [round(r.top), round(r.bottom)];
+    };
+    const report = () => JSON.stringify({ version: '1.3.0-beta.2', unit: 'CSS px', samples: records }, null, 2);
+    function onScroll() { scheduleScan('list'); }
+    function refresh() {
+      scanFrame = 0;
+      if (!diag) return;
+      const reportedForm = form?.isConnected ? form : activeForm();
+      const reportedPane = pane?.isConnected ? pane : reportedForm ? locatePane(reportedForm) : null;
+      if (reportedPane !== watched) {
+        watched?.removeEventListener('scroll', onScroll);
+        watched = reportedPane;
+        watched?.addEventListener('scroll', onScroll, {passive: true});
+      }
+      const r = vk?.boundingRect;
+      const sample = {
+        fs: !!document.fullscreenElement,
+        inputFocused: !!reportedForm?.contains(document.activeElement) && !!document.activeElement?.matches(INPUT),
+        keyboardOpen: opened,
+        layoutH: round(document.documentElement.clientHeight),
+        visibleTop: round(vv?.offsetTop),
+        visibleH: round(vv?.height),
+        keyboardTop: round(r?.top),
+        keyboardH: round(r?.height),
+        overlaysContent: typeof vk?.overlaysContent === 'boolean' ? vk.overlaysContent : null,
+        composerY: boxY(reportedForm),
+        listY: boxY(reportedPane),
+        listKind: !reportedPane ? null : reportedPane.hasAttribute('data-app-action-timeline-scroll') ? 'timeline'
+          : reportedPane.getAttribute('role') === 'log' ? 'log' : 'inferred',
+        reverse: reportedPane ? reverse(reportedPane) : null,
+        scrollTop: round(reportedPane?.scrollTop),
+        listHeight: round(reportedPane?.clientHeight),
+        scrollHeight: round(reportedPane?.scrollHeight),
+        sitePadding: reportedPane ? round(parseFloat(getComputedStyle(reportedPane).paddingBottom) - (reportedPane === pane ? pad : 0)) : null,
+        addedLift: lift,
+        addedPadding: pad,
+      };
+      const value = JSON.stringify(sample);
+      if (value !== prior) {
+        prior = value;
+        if (records.length >= 24) records.splice(1, 1);
+        records.push({ ms: round(performance.now() - started), event: [...pending], ...sample });
+        title.textContent = '本地布局诊断 · ' + records.length + ' 条';
+        if (!details.hidden) details.textContent = report();
+      }
+      pending.clear();
+    }
+    function scheduleScan(reason) {
+      pending.add(reason);
+      if (!scanFrame) scanFrame = requestAnimationFrame(refresh);
+    }
+    function listen(target, type, tag) {
+      if (!target) return;
+      const callback = () => scheduleScan(tag);
+      target.addEventListener(type, callback, {passive: true});
+      remove.push(() => target.removeEventListener(type, callback));
+    }
+    diag = { close() {
+      for (const off of remove) off();
+      watched?.removeEventListener('scroll', onScroll);
+      if (scanFrame) cancelAnimationFrame(scanFrame);
+      panel.remove();
+      diag = null;
+    } };
+    show.addEventListener('click', () => {
+      details.hidden = !details.hidden;
+      show.textContent = details.hidden ? '展开' : '收起';
+      if (!details.hidden) details.textContent = report();
+    });
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(report()); copy.textContent = '已复制'; }
+      catch {
+        details.hidden = false;
+        details.textContent = report();
+        show.textContent = '收起';
+        copy.textContent = '请手动选择文字';
+      }
+    });
+    close.addEventListener('click', () => diag?.close());
+    listen(document, 'fullscreenchange', 'fullscreen');
+    listen(document, 'focusin', 'focus');
+    listen(document, 'focusout', 'blur');
+    listen(vv, 'resize', 'viewport');
+    listen(vv, 'scroll', 'viewport-offset');
+    listen(vk, 'geometrychange', 'keyboard');
+    listen(window, 'resize', 'window');
+    scheduleScan('start');
+  }
 })();
