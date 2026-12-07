@@ -2,9 +2,9 @@
 // @name         ChatGPT Keyboard Fix (for Pull Tab Fullscreen)
 // @name:zh-CN   ChatGPT 键盘遮挡修复（配合 Pull Tab 全屏）
 // @namespace    local.cgpt.kbonly
-// @version      1.1.1
-// @description  Lifts the ChatGPT composer above the soft keyboard when fullscreen freezes viewport sizes
-// @description:zh-CN 全屏时软键盘遮挡输入框的修复，配合 Pull Tab 全屏使用
+// @version      1.2.0
+// @description  Lifts the ChatGPT composer above the soft keyboard; includes a floating button to toggle fullscreen (Edge/Android, no extension needed)
+// @description:zh-CN 软键盘遮挡输入框的修复；自带悬浮全屏按钮（Edge/安卓不用装扩展），火狐仍可用 Pull Tab
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
 // @run-at       document-idle
@@ -21,7 +21,8 @@
     kbRatio: 0.44,   // 回退估算：键盘高/布局视口高（实测 200/454）
     kbFixed: 0,      // 已知精确键盘高度则填 px，0=自动
     minKB: 60,
-    gap: 8
+    gap: 8,
+    fsButton: true   // 自带悬浮全屏按钮（Edge/安卓用；火狐用 Pull Tab 的可改成 false）
   };
 
   /* ---- 样式：只做位移，不接管定位 ---- */
@@ -250,9 +251,59 @@
     schedule();
   }
 
+  /* ---- 自带全屏按钮（v1.2.0：合并了 chatgpt-fs-btn.user.js）---- */
+  // Edge/安卓没有 PullTab 扩展，点这个按钮进/出全屏；火狐继续用 PullTab 也行。
+  // 按钮只是个开关，和抬升逻辑互不干扰：抬升只认 fullscreenchange 事件，
+  // 不管全屏是谁触发的。CFG.fsButton 改成 false 可关掉它。
+  let fsBtn = null;
+  function addFsButton() {
+    if (!CFG.fsButton || fsBtn || !document.body) return;
+    const btn = document.createElement('button');
+    btn.id = 'cgpt-fs-btn';
+    btn.textContent = '⛶';
+    btn.title = '全屏 / 退出全屏';
+    btn.setAttribute('aria-label', '切换全屏');
+    btn.style.cssText = [
+      'position:fixed',
+      'right:0',
+      'top:42%',
+      'z-index:2147483647',
+      'width:34px',
+      'height:64px',
+      'border:1px solid rgba(127,127,127,.4)',
+      'border-right:0',
+      'border-radius:8px 0 0 8px',
+      'background:rgba(127,127,127,.18)',
+      'color:inherit',
+      'font-size:18px',
+      'cursor:pointer',
+      'opacity:.7',
+      'padding:0',
+    ].join(';');
+
+    btn.addEventListener('click', () => {
+      try {
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        } else {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+      } catch (e) { /* ignore */ }
+    });
+
+    // 全屏时淡一点，别挡内容；退出恢复
+    document.addEventListener('fullscreenchange', () => {
+      btn.style.opacity = document.fullscreenElement ? '.3' : '.7';
+    });
+
+    document.body.appendChild(btn);
+    fsBtn = btn;
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bind, { once: true });
+    document.addEventListener('DOMContentLoaded', () => { bind(); addFsButton(); }, { once: true });
   } else {
     bind();
+    addFsButton();
   }
 })();
